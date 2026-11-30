@@ -81,7 +81,7 @@ jobs:
               break
             fi
             echo "$open publish run(s) not finished; waiting"
-            sleep 60
+            sleep 120  # five API requests per look: every two minutes keeps a full hour of waiting at about 150
           done
 
       # A run of `main` checks out the branch as it is NOW: without `ref`, actions/checkout takes the commit the run
@@ -188,7 +188,9 @@ jobs:
             exit 0
           fi
           echo "::add-mask::$token"
-          code=$(curl -sS --max-time 120 -o answer.json -w '%{http_code}' -X POST \
+          # --data '': an empty body WITH `Content-Length: 0`. A POST without that header can be refused (HTTP 411)
+          # before it reaches the bot. The bot reads only the Authorization header.
+          code=$(curl -sS --max-time 120 -o answer.json -w '%{http_code}' -X POST --data '' \
             -H "Authorization: Bearer $token" "${BOT_URL%/}/github/drift") || code=000
           if [ "$code" = "200" ]; then
             echo "bot: $(jq -c . answer.json 2>/dev/null || echo '(no JSON answer)')"
