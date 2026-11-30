@@ -93,8 +93,9 @@ PRs. So treat a PR here like a change to the release workflows themselves:
   ends red although nothing differs, uploads the report and calls the bot, which must answer `"mode":"test"` with
   `would_create` or `would_update` and `"report":"read"` (the step log prints the answer); no ticket may appear in
   Linear. Close that PR unmerged. This test always writes a report, so it does not cover a run that fails before the
-  report exists (the checkout failed, the check timed out). Such a run still calls the bot, on purpose: the bot files
-  the ticket and says in it that the run wrote no report. Only the bot's own tests cover that path.
+  report exists (the checkout failed, the check timed out). Such a run still calls the bot, on purpose. For a run of
+  `main` the bot then files the ticket and says in it that the run wrote no report; for a branch test it writes
+  nothing, as always. Only the bot's own tests cover that path.
 - **Kit first, then here:** the kit's tools move with the kit's `main`, the workflows with `master` here. A workflow
   change that needs a new or changed tool: merge the kit PR first (the tool must keep working with the workflows
   still on `master`), then the PR here. Removing a tool: first the PR here that stops calling it, then the kit PR.
