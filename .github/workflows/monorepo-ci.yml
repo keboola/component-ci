@@ -83,7 +83,9 @@ jobs:
         name: Names of the secrets for the tests
         env:
           FOLDER: ${{ matrix.folder }}
-        run: echo "list=$("$KIT/tools/release" secret-names "$FOLDER")" >> "$GITHUB_OUTPUT"
+        run: |
+          list=$("$KIT/tools/release" secret-names "$FOLDER")
+          echo "list=$list" >> "$GITHUB_OUTPUT"
       - name: Environment variables and secrets for the tests
         env:
           VARS: ${{ toJSON(vars) }}
