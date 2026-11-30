@@ -58,8 +58,19 @@ jobs:
         run: |
           deadline=$(( $(date +%s) + 3600 ))
           while :; do
-            if ! open=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow publish.yml --limit 50 \
-                --json status --jq '[.[] | select(.status != "completed")] | length'); then
+            # Ask for the unfinished runs by status, not for the newest runs: a re-run keeps the date of its first
+            # attempt, so a re-run of an old publish run is not among the newest ones.
+            open=0
+            listed=true
+            for status in queued in_progress waiting requested pending; do
+              if ! n=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow publish.yml --status "$status" \
+                  --limit 100 --json databaseId --jq length); then
+                listed=false
+                break
+              fi
+              open=$(( open + n ))
+            done
+            if [ "$listed" = "false" ]; then
               echo "::warning::could not list the publish runs; checking without waiting"
               break
             fi
