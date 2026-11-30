@@ -1,15 +1,15 @@
 # Monorepo Developer Portal drift check (keboola/components docs/release.md, Drift). For each vendor: the live tag of
 # every published image app against `version` on the caller's branch (`tools/release drift`). The report goes to the
 # run summary. The run is red when a tag differs, an app cannot be read or the check could not run. Only a red run
-# uploads the report as the artifact `drift-report` and calls Component Factory Bot (keboola/ticket-factory-agent,
-# POST /github/drift), which files or rewrites the CFTL ticket `Developer Portal drift: <repo>`. A green run calls
-# nobody. Read only: nothing here writes to the Developer Portal.
+# uploads the report as the artifact `drift-report-<run attempt>` and calls Component Factory Bot
+# (keboola/ticket-factory-agent, POST /github/drift), which files or rewrites the CFTL ticket
+# `Developer Portal drift: <repo>`. A green run calls nobody. Read only: nothing here writes to the Developer Portal.
 #
 # The bot gets only a GitHub Actions OIDC token (audience `ticket-factory-drift`) and an empty body. It verifies the
-# token, takes the repository and run id from it and downloads the artifact itself. No secret is shared with it. It
-# writes to Linear only for a run of the caller's `main` with this file at `master`; a run from any other branch is a
-# test: the bot answers what it would do and writes nothing. To test that path, a caller branch passes `test-red: true`
-# (ignored on `main`); never change a component's `version` for a test.
+# token, takes the repository, run id and run attempt from it and downloads the artifact of that attempt itself. No
+# secret is shared with it. It writes to Linear only for a run of the caller's `main` with this file at `master`; a
+# run from any other branch is a test: the bot answers what it would do and writes nothing. To test that path, a
+# caller branch passes `test-red: true` (ignored on `main`); never change a component's `version` for a test.
 #
 # Caller: `.github/workflows/drift.yml` (the bot checks this name) on `schedule` and `workflow_dispatch`, with
 # `secrets: inherit` and the permissions below; `id-token: write` is what lets the job ask for the OIDC token.
@@ -47,8 +47,8 @@ jobs:
     steps:
       # A publish between "version raised on main" and "tag set in the portal" would show as drift.
       # The loop gives up after 60 minutes by itself; if the step still fails or times out, the check runs anyway.
-      # Before the checkout on purpose (it needs no files): a version merged and published during the wait is then
-      # in the checkout too, and not only in the portal.
+      # Before the checkout on purpose (it needs no files); the checkout below then takes `main` as it is after the
+      # wait, so a version merged and published during the wait is in the checkout too, and not only in the portal.
       - name: Wait for running publish runs
         id: wait
         timeout-minutes: 65
@@ -73,10 +73,13 @@ jobs:
             sleep 60
           done
 
+      # A run of `main` checks out the branch as it is NOW: without `ref`, actions/checkout takes the commit the run
+      # started with, which the wait above can make an hour old. A branch test keeps the commit of its event.
       - uses: keboola/component-ci/actions/monorepo/checkout@master
         with:
           kit_path: ${{ inputs.kit-path }}
           kit_ssh_key: ${{ secrets.PUBLIC_KIT_DEPLOY_KEY }}
+          ref: ${{ github.ref == 'refs/heads/main' && 'refs/heads/main' || '' }}
 
       # Always exits 0: the result goes to `steps.check.outputs.result` (ok, drift, error, or test for a forced red
       # branch run), the last step fails the job.
@@ -138,11 +141,13 @@ jobs:
           echo "result=$result" >> "$GITHUB_OUTPUT"
           echo "result: $result"
 
+      # The run attempt is in the name: the bot reads only the report of the attempt that calls it. With one fixed
+      # name a re-run that fails before it writes a report would hand the bot the report of the earlier attempt.
       - name: Upload the report for the bot
         if: ${{ !cancelled() && (failure() || steps.check.outputs.result != 'ok') && hashFiles('report.md') != '' }}
         uses: actions/upload-artifact@v4
         with:
-          name: drift-report
+          name: drift-report-${{ github.run_attempt }}
           path: report.md
           retention-days: 7
           if-no-files-found: ignore

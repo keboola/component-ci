@@ -29,19 +29,20 @@ pipeline needs one workflow: one push event drives test, build and deploy there.
 
 `monorepo-drift.yml` is apart from those three: it runs on a schedule, only reads the Developer Portal
 (`tools/release drift`) and is not a required check, so it never blocks a PR or a release. The report is in the run
-summary. Only a red run (a tag differs, an app cannot be read, the check could not run) uploads the report as the
-artifact `drift-report` and calls Component Factory Bot (`keboola/ticket-factory-agent`, `POST /github/drift`) with a
-GitHub Actions OIDC token and an empty body; the bot verifies the token, downloads the artifact itself and files or
-rewrites the CFTL ticket `Developer Portal drift: <repo>`. No secret is shared with the bot. A run from another branch
-than the caller's `main`, or with this file from another branch than `master`, is a test for the bot: it answers what
-it would do and writes nothing.
+summary. A run of `main` checks out `main` as it is after the wait for running publish runs, not the commit the run
+started with. Only a red run (a tag differs, an app cannot be read, the check could not run) uploads the report as the
+artifact `drift-report-<run attempt>` and calls Component Factory Bot (`keboola/ticket-factory-agent`,
+`POST /github/drift`) with a GitHub Actions OIDC token and an empty body; the bot verifies the token, downloads the
+artifact of that run attempt itself and files or rewrites the CFTL ticket `Developer Portal drift: <repo>`. No secret
+is shared with the bot. A run from another branch than the caller's `main`, or with this file from another branch than
+`master`, is a test for the bot: it answers what it would do and writes nothing.
 
 The steps the jobs share are composite actions in `actions/monorepo/`; the workflows hold only the plans, the
 matrices and the order of steps:
 
 | Action | Does | Used by |
 |--------|------|---------|
-| `checkout` | the monorepo, then the kit's `main` into `kit_path` with the deploy key (when not `.`) | every job |
+| `checkout` | the monorepo (the event's commit, or `ref` when given), then the kit's `main` into `kit_path` with the deploy key (when not `.`) | every job |
 | `build` | Docker Hub login, `tools/release build` as `<app>:latest` | test-image, publish |
 | `release-tag` | the version must be higher than the live tag (`tools/release publish-check`); a dry run only warns | publish, follow |
 | `ecr-tag` | ECR login, the tag must be `absent` (publish) or `present` (follow); a dry run only warns | publish, follow |
