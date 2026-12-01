@@ -156,7 +156,7 @@ jobs:
       # name a re-run that fails before it writes a report would hand the bot the report of the earlier attempt.
       - name: Upload the report for the bot
         if: ${{ !cancelled() && (failure() || steps.check.outputs.result != 'ok') && hashFiles('report.md') != '' }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: drift-report-${{ github.run_attempt }}
           path: report.md
