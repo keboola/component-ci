@@ -88,24 +88,25 @@ jobs:
           echo "list=$list" >> "$GITHUB_OUTPUT"
       - name: Environment variables and secrets for the tests
         env:
-          VARS: ${{ toJSON(vars) }}
+          # the log of a public repository is public: only declared names. Three private folders read undeclared variables.
+          VARS: ${{ github.repository == 'keboola/components-private' && toJSON(vars) || '{}' }}
           NAMES: ${{ steps.names.outputs.list }}
-          S0: ${{ secrets[fromJSON(steps.names.outputs.list)[0]] }}
-          S1: ${{ secrets[fromJSON(steps.names.outputs.list)[1]] }}
-          S2: ${{ secrets[fromJSON(steps.names.outputs.list)[2]] }}
-          S3: ${{ secrets[fromJSON(steps.names.outputs.list)[3]] }}
-          S4: ${{ secrets[fromJSON(steps.names.outputs.list)[4]] }}
-          S5: ${{ secrets[fromJSON(steps.names.outputs.list)[5]] }}
-          S6: ${{ secrets[fromJSON(steps.names.outputs.list)[6]] }}
-          S7: ${{ secrets[fromJSON(steps.names.outputs.list)[7]] }}
-          S8: ${{ secrets[fromJSON(steps.names.outputs.list)[8]] }}
-          S9: ${{ secrets[fromJSON(steps.names.outputs.list)[9]] }}
-          S10: ${{ secrets[fromJSON(steps.names.outputs.list)[10]] }}
-          S11: ${{ secrets[fromJSON(steps.names.outputs.list)[11]] }}
-          S12: ${{ secrets[fromJSON(steps.names.outputs.list)[12]] }}
-          S13: ${{ secrets[fromJSON(steps.names.outputs.list)[13]] }}
-          S14: ${{ secrets[fromJSON(steps.names.outputs.list)[14]] }}
-          S15: ${{ secrets[fromJSON(steps.names.outputs.list)[15]] }}
+          S0: ${{ secrets[fromJSON(steps.names.outputs.list)[0]] || vars[fromJSON(steps.names.outputs.list)[0]] }}
+          S1: ${{ secrets[fromJSON(steps.names.outputs.list)[1]] || vars[fromJSON(steps.names.outputs.list)[1]] }}
+          S2: ${{ secrets[fromJSON(steps.names.outputs.list)[2]] || vars[fromJSON(steps.names.outputs.list)[2]] }}
+          S3: ${{ secrets[fromJSON(steps.names.outputs.list)[3]] || vars[fromJSON(steps.names.outputs.list)[3]] }}
+          S4: ${{ secrets[fromJSON(steps.names.outputs.list)[4]] || vars[fromJSON(steps.names.outputs.list)[4]] }}
+          S5: ${{ secrets[fromJSON(steps.names.outputs.list)[5]] || vars[fromJSON(steps.names.outputs.list)[5]] }}
+          S6: ${{ secrets[fromJSON(steps.names.outputs.list)[6]] || vars[fromJSON(steps.names.outputs.list)[6]] }}
+          S7: ${{ secrets[fromJSON(steps.names.outputs.list)[7]] || vars[fromJSON(steps.names.outputs.list)[7]] }}
+          S8: ${{ secrets[fromJSON(steps.names.outputs.list)[8]] || vars[fromJSON(steps.names.outputs.list)[8]] }}
+          S9: ${{ secrets[fromJSON(steps.names.outputs.list)[9]] || vars[fromJSON(steps.names.outputs.list)[9]] }}
+          S10: ${{ secrets[fromJSON(steps.names.outputs.list)[10]] || vars[fromJSON(steps.names.outputs.list)[10]] }}
+          S11: ${{ secrets[fromJSON(steps.names.outputs.list)[11]] || vars[fromJSON(steps.names.outputs.list)[11]] }}
+          S12: ${{ secrets[fromJSON(steps.names.outputs.list)[12]] || vars[fromJSON(steps.names.outputs.list)[12]] }}
+          S13: ${{ secrets[fromJSON(steps.names.outputs.list)[13]] || vars[fromJSON(steps.names.outputs.list)[13]] }}
+          S14: ${{ secrets[fromJSON(steps.names.outputs.list)[14]] || vars[fromJSON(steps.names.outputs.list)[14]] }}
+          S15: ${{ secrets[fromJSON(steps.names.outputs.list)[15]] || vars[fromJSON(steps.names.outputs.list)[15]] }}
         run: |
           SECRETS=$(jq -nc --argjson names "$NAMES" '[range($names | length) as $i | {key: $names[$i], value: $ENV["S\($i)"]}] | map(select(.value != "")) | from_entries')
           # values are written to GITHUB_ENV only; GitHub masks the secrets in the log. Org-wide keys, the release

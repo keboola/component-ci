@@ -12,11 +12,8 @@ inputs:
   app_id:
     description: App to build
     required: true
-  vars_json:
-    description: JSON of the job's variables (build inputs are picked from it)
-    default: "{}"
   secrets_json:
-    description: JSON of the secrets the build declares, {name -> value} (build inputs are picked from it)
+    description: JSON of the secrets and variables the build declares, {name -> value} (build inputs are picked from it)
     default: "{}"
   dockerhub_user:
     description: Docker Hub user (pull limits); no login when empty
@@ -40,6 +37,5 @@ runs:
         KIT: ${{ inputs.kit_path }}
         FOLDER: ${{ inputs.folder }}
         APP: ${{ inputs.app_id }}
-        VARS: ${{ inputs.vars_json }}
         SECRETS: ${{ inputs.secrets_json }}
       run: '"$KIT/tools/release" build "$FOLDER" "$APP" --tag "$APP:latest"'
