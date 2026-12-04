@@ -17,13 +17,15 @@ which tool runs when. What the steps do: the kit's `docs/release.md`.
 
 | Workflow | Caller (in the monorepo) | Does |
 |----------|--------------------------|------|
-| `monorepo-ci.yml` | `ci` on `pull_request` and `merge_group` | verify the changed folders, release rules |
+| `monorepo-ci.yml` | `ci` on `pull_request` and `merge_group` | verify the changed folders, release rules; in the merge queue also the `After release` section of the PR description |
+| `monorepo-after-release.yml` | `after-release` on `pull_request`, also when the description is edited | the `After release` section of the PR description (kit: `docs/release.md`) |
 | `monorepo-test-image.yml` | `test-image` on push to branches other than `main` | build and push test images, run test configs |
 | `monorepo-publish.yml` | `publish` on push to `main` and `workflow_dispatch` | release raised versions; a dispatch is a dry run |
 
-Three workflows, because a monorepo runs them on three different events with different rules: the PR checks give the
-required check `ci-ok`, test images build on every branch push and are cancelled by the next push, and a release on
-`main` must never be cancelled. One caller file per workflow keeps those triggers and concurrency apart. (The per-repo
+Separate workflows, because a monorepo runs them on different events with different rules: the PR checks give the
+required check `ci-ok`, test images build on every branch push and are cancelled by the next push, a release on
+`main` must never be cancelled, and the description check runs again on every edit of the description, which must
+not start the whole CI again. One caller file per workflow keeps those triggers and concurrency apart. (The per-repo
 pipeline needs one workflow: one push event drives test, build and deploy there.)
 
 The steps the jobs share are composite actions in `actions/monorepo/`; the workflows hold only the plans, the
@@ -48,7 +50,9 @@ Inputs:
 A caller must:
 - pass `secrets: inherit`: the jobs read the caller's repository secrets and variables, and the `ci-<folder>` and
   `release-<vendor>` environments of the caller repo;
-- grant `contents: read` and `actions: read` (publish: `contents: read`); a called workflow cannot raise them;
+- grant `contents: read`, `actions: read` and `pull-requests: read` to `ci` (publish: `contents: read`;
+  after-release: `contents: read` and `pull-requests: read`); a called workflow cannot raise them, and a caller
+  that grants less than a job here asks for does not start at all;
 - keep its own `concurrency` group; the workflows here set none, because a shared group cancels the caller;
 - keep the `ci-ok` job itself (`needs: ci`, fails unless `needs.ci.result` is `success`), so the required check of
   its merge-queue ruleset keeps the name `ci-ok`. A job of a called workflow reports as `<caller job> / <job>`;
@@ -62,6 +66,9 @@ jobs:
       kit-path: public   # omit in keboola/components
     secrets: inherit
 ```
+
+The repository variable `AFTER_RELEASE_LEVEL` of the caller decides what a missing `After release` section does, in
+both workflows: `error` fails the check, anything else (also when the variable does not exist) only shows a warning.
 
 Callers use `@master` (decided 2026-11-12; no tag or SHA pin), as the kit follows its own `main`: a merge here reaches every monorepo at once, with no bump
 PRs. So treat a PR here like a change to the release workflows themselves:
