@@ -1,6 +1,6 @@
 # Monorepo test images (keboola/components docs/release.md), as the per-repo pipeline did on every push: for each
 # folder whose code a branch changes and each app it publishes, build the image, push it to the app's ECR repo with the
-# tag <last branch segment>-<run number> (never semver, never `latest`), then run the folder's platform test
+# tag <last branch segment>-<run number> (never semver, never `latest`), then run the app's platform test
 # configurations with that tag when its ci-<folder> environment has KBC_TEST_PROJECT_CONFIGS and KBC_STORAGE_TOKEN.
 #
 # Caller: `test-image` on push to branches other than main and gh-readonly-queue/**, paths components/**, with
@@ -135,12 +135,42 @@ jobs:
           tag: ${{ env.TAG }}
           source_image: ${{ matrix.app }}
           push_latest: "false"
-      - name: Run the platform test configurations
+      # the folder's configurations belong to one of its apps: leave out those that Storage has under another app. One
+      # that no app has stays in, so its job fails
+      - id: configs
+        name: Test configurations of this app
         if: env.KBC_TEST_PROJECT_CONFIGS != '' && env.KBC_STORAGE_TOKEN != ''
+        env:
+          APP: ${{ matrix.app }}
+          FOLDER: ${{ matrix.folder }}
+          MATRIX: ${{ needs.plan.outputs.matrix }}
+        run: |
+          host=${KBC_HOST#*://}
+          has() {  # app, configuration id
+            curl -sf --retry 3 --max-time 30 -o /dev/null -H "X-StorageApi-Token: $KBC_STORAGE_TOKEN" \
+              "https://${host%%/*}/v2/storage/components/$1/configs/$2"
+          }
+          others=$(jq -r --arg f "$FOLDER" --arg a "$APP" '.include[] | select(.folder == $f and .app != $a) | .app' <<<"$MATRIX")
+          list=
+          for id in $KBC_TEST_PROJECT_CONFIGS; do
+            owner=
+            if [ -n "$others" ] && ! has "$APP" "$id"; then
+              for other in $others; do
+                if has "$other" "$id"; then owner=$other; fi
+              done
+            fi
+            if [ -n "$owner" ]; then echo "$id belongs to $owner"; else list="$list $id"; fi
+          done
+          echo "list=${list# }" >> "$GITHUB_OUTPUT"
+          if [ -z "$list" ]; then
+            echo "::notice title=no platform test for this app::$APP: no configuration in KBC_TEST_PROJECT_CONFIGS of ci-$FOLDER belongs to it"
+          fi
+      - name: Run the platform test configurations
+        if: steps.configs.outputs.list != ''
         uses: keboola/action-run-configs-parallel@671d17478bda6e777b0e4675f8179091751e1008
         with:
           host: ${{ env.KBC_HOST }}
           token: ${{ env.KBC_STORAGE_TOKEN }}
           componentId: ${{ matrix.app }}
           tag: ${{ env.TAG }}
-          configs: ${{ env.KBC_TEST_PROJECT_CONFIGS }}
+          configs: ${{ steps.configs.outputs.list }}
