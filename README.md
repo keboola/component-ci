@@ -52,7 +52,9 @@ A caller must:
   `release-<vendor>` environments of the caller repo;
 - grant `contents: read`, `actions: read` and `pull-requests: read` to `ci` (publish: `contents: read`;
   after-release: `contents: read` and `pull-requests: read`); a called workflow cannot raise them, and a caller
-  that grants less than a job here asks for does not start at all;
+  that grants less than a job here asks for does not start at all. This also hits "Re-run all jobs" on a run
+  made before the caller got a permission (the run keeps its old caller file and takes the workflow here anew):
+  update the PR's branch instead, a new run has the caller file of the current base branch;
 - keep its own `concurrency` group; the workflows here set none, because a shared group cancels the caller;
 - keep the `ci-ok` job itself (`needs: ci`, fails unless `needs.ci.result` is `success`), so the required check of
   its merge-queue ruleset keeps the name `ci-ok`. A job of a called workflow reports as `<caller job> / <job>`;
