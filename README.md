@@ -67,8 +67,9 @@ A caller must:
   its merge-queue ruleset keeps the name `ci-ok`. A job of a called workflow reports as `<caller job> / <job>`;
 - keep the `PUBLISH_ENABLED` switch on its `publish` job: the repo decides whether a push to `main` releases;
 - for drift: name the caller file `.github/workflows/drift.yml` (the bot checks the name), trigger it only on
-  `schedule` and `workflow_dispatch`, and set the variable `TICKET_FACTORY_URL` (the bot's `https://` address, no
-  path; not a secret). Without the variable the run is still red, but no ticket is filed. It uses the same
+  `schedule` and `workflow_dispatch`, and set the secret `TICKET_FACTORY_URL` (the bot's `https://` address, no
+  path). It is a secret only to keep the address out of the logs of a public repository, which print variables in
+  clear. Without the secret the run is still red, but no ticket is filed. It uses the same
   `KBC_DEVELOPERPORTAL_USERNAME_<VENDOR>` / `KBC_DEVELOPERPORTAL_PASSWORD_<VENDOR>` as test-image.
 
 ```yaml

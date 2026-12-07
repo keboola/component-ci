@@ -16,8 +16,10 @@
 # `kit-path` as in monorepo-ci.yml.
 # Credentials: the caller's repository variable KBC_DEVELOPERPORTAL_USERNAME_<VENDOR> and secret
 # KBC_DEVELOPERPORTAL_PASSWORD_<VENDOR> (KEBOOLA, KDS_TEAM), as in monorepo-test-image.yml: a vendor's login reads its
-# non-public apps too. The bot's address is the variable TICKET_FACTORY_URL (https, no path; not a secret); without
-# it the run is still red and the report is in the summary, but no ticket is filed.
+# non-public apps too. The bot's address is the caller's SECRET TICKET_FACTORY_URL (https, no path). It is no
+# password (the bot trusts only the signed token), but a caller can be a public repository, and a step log prints a
+# variable in clear and masks only secrets: as a variable the address would be in public logs. Without the secret
+# the run is still red and the report is in the summary, but no ticket is filed.
 name: monorepo-drift
 on:
   workflow_call:
@@ -169,14 +171,18 @@ jobs:
         if: ${{ !cancelled() && (failure() || steps.check.outputs.result != 'ok') }}
         timeout-minutes: 5
         env:
-          BOT_URL: ${{ vars.TICKET_FACTORY_URL }}
+          BOT_URL: ${{ secrets.TICKET_FACTORY_URL }}
           AUDIENCE: ticket-factory-drift
         run: |
           case "$BOT_URL" in
             https://*) ;;
-            "") echo "::warning::the variable TICKET_FACTORY_URL is not set; no ticket is filed"; exit 0 ;;
-            *) echo "::warning::TICKET_FACTORY_URL must start with https://; no ticket is filed"; exit 0 ;;
+            "") echo "::warning::the secret TICKET_FACTORY_URL is not set; no ticket is filed"; exit 0 ;;
+            *) echo "::warning::the secret TICKET_FACTORY_URL must start with https://; no ticket is filed"; exit 0 ;;
           esac
+          # GitHub masks the secret only as a whole. A curl error names the host alone, so mask the host too.
+          host=${BOT_URL#https://}
+          host=${host%%[/:?#]*}
+          if [ -n "$host" ]; then echo "::add-mask::$host"; fi
           if [ -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ] || [ -z "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}" ]; then
             echo "::warning::no OIDC token for this job: the caller must grant id-token: write; no ticket is filed"
             exit 0
