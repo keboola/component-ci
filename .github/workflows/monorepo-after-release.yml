@@ -1,0 +1,53 @@
+# Monorepo: the `After release` section of a pull request's description (keboola/components docs/release.md,
+# "After release"). A pull request that changes a component says there what happens in production once the change is
+# released; this workflow answers whether the section is there, on the description as it is now.
+#
+# Caller: `after-release` on pull_request with the types opened, reopened, synchronize, edited and ready_for_review,
+# so an edit of the description runs it again; `secrets: inherit`, the permissions below, its own concurrency group.
+# Not part of `ci`: an edit of the description must not run the whole CI again. The same check runs in the merge
+# queue as a step of `rules` in monorepo-ci.yml.
+#
+# The repository variable AFTER_RELEASE_LEVEL decides what a missing section does: `error` fails, anything else
+# only shows a warning.
+name: monorepo-after-release
+on:
+  workflow_call:
+    inputs:
+      kit-path:
+        description: Where the kit is; `.` in the kit itself, else a subfolder that gets the kit's `main`
+        type: string
+        default: "."
+permissions:
+  contents: read
+  pull-requests: read
+env:
+  KIT: ${{ inputs.kit-path }}
+jobs:
+  after-release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: keboola/component-ci/actions/monorepo/checkout@master
+        with:
+          kit_path: ${{ inputs.kit-path }}
+          kit_ssh_key: ${{ secrets.PUBLIC_KIT_DEPLOY_KEY }}
+          fetch_depth: "0"
+      - name: After release statement
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          LEVEL: ${{ vars.AFTER_RELEASE_LEVEL == 'error' && 'error' || 'warn' }}
+        run: |
+          # The event carries the description as it was when the run started; a re-run must see today's text.
+          description="$RUNNER_TEMP/description.md"
+          if ! gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '.body // ""' > "$description"; then
+            if [ "$LEVEL" = error ]; then
+              echo "::error::cannot read the description of pull request $PR"
+              exit 1
+            fi
+            echo "::warning::cannot read the description of pull request $PR"
+            exit 0
+          fi
+          # the run is on GitHub's merge of the pull request into the current base: its first parent is the base
+          "$KIT/tools/release" description-check --base "$(git rev-parse HEAD^1)" --body-file "$description" \
+            --level "$LEVEL"

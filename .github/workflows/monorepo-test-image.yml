@@ -1,6 +1,6 @@
 # Monorepo test images (keboola/components docs/release.md), as the per-repo pipeline did on every push: for each
 # folder whose code a branch changes and each app it publishes, build the image, push it to the app's ECR repo with the
-# tag <last branch segment>-<run number> (never semver, never `latest`), then run the folder's platform test
+# tag <last branch segment>-<run number> (never semver, never `latest`), then run the app's platform test
 # configurations with that tag when its ci-<folder> environment has KBC_TEST_PROJECT_CONFIGS and KBC_STORAGE_TOKEN.
 #
 # Caller: `test-image` on push to branches other than main and gh-readonly-queue/**, paths components/**, with
@@ -83,13 +83,46 @@ jobs:
         with:
           kit_path: ${{ inputs.kit-path }}
           kit_ssh_key: ${{ secrets.PUBLIC_KIT_DEPLOY_KEY }}
+      - id: names
+        name: Names of the secrets for the build
+        env:
+          FOLDER: ${{ matrix.folder }}
+          APP: ${{ matrix.app }}
+        run: |
+          list=$("$KIT/tools/release" secret-names "$FOLDER" --app "$APP")
+          echo "list=$list" >> "$GITHUB_OUTPUT"
+      # each secret looked up by its name: GitHub holds every run of a public repository that takes all secrets at once.
+      # Org-wide keys, the release credentials and the kit deploy key never reach a build, in any case of the name.
+      - id: build-secrets
+        name: Secrets for the build
+        env:
+          NAMES: ${{ steps.names.outputs.list }}
+          S0: ${{ secrets[fromJSON(steps.names.outputs.list)[0]] }}
+          S1: ${{ secrets[fromJSON(steps.names.outputs.list)[1]] }}
+          S2: ${{ secrets[fromJSON(steps.names.outputs.list)[2]] }}
+          S3: ${{ secrets[fromJSON(steps.names.outputs.list)[3]] }}
+          S4: ${{ secrets[fromJSON(steps.names.outputs.list)[4]] }}
+          S5: ${{ secrets[fromJSON(steps.names.outputs.list)[5]] }}
+          S6: ${{ secrets[fromJSON(steps.names.outputs.list)[6]] }}
+          S7: ${{ secrets[fromJSON(steps.names.outputs.list)[7]] }}
+          S8: ${{ secrets[fromJSON(steps.names.outputs.list)[8]] }}
+          S9: ${{ secrets[fromJSON(steps.names.outputs.list)[9]] }}
+          S10: ${{ secrets[fromJSON(steps.names.outputs.list)[10]] }}
+          S11: ${{ secrets[fromJSON(steps.names.outputs.list)[11]] }}
+          S12: ${{ secrets[fromJSON(steps.names.outputs.list)[12]] }}
+          S13: ${{ secrets[fromJSON(steps.names.outputs.list)[13]] }}
+          S14: ${{ secrets[fromJSON(steps.names.outputs.list)[14]] }}
+          S15: ${{ secrets[fromJSON(steps.names.outputs.list)[15]] }}
+        run: |
+          json=$(jq -nc --argjson names "$NAMES" '[range($names | length) as $i | {key: $names[$i], value: $ENV["S\($i)"]}] | map(select(.value != "" and (.key | test("^(GITHUB_TOKEN|AI_CR_.*|GITOPS_.*|KBC_DEVELOPERPORTAL_.*|PUBLIC_KIT_.*|KIT)$"; "i") | not))) | from_entries')
+          echo "json=$json" >> "$GITHUB_OUTPUT"
       - uses: keboola/component-ci/actions/monorepo/build@master
         with:
           kit_path: ${{ inputs.kit-path }}
           folder: ${{ matrix.folder }}
           app_id: ${{ matrix.app }}
           vars_json: ${{ toJSON(vars) }}
-          secrets_json: ${{ toJSON(secrets) }}
+          secrets_json: ${{ steps.build-secrets.outputs.json }}
           dockerhub_user: ${{ secrets.DOCKERHUB_USER }}
           dockerhub_token: ${{ secrets.DOCKERHUB_TOKEN }}
       - name: Push ${{ needs.plan.outputs.tag }} to ECR
@@ -102,12 +135,42 @@ jobs:
           tag: ${{ env.TAG }}
           source_image: ${{ matrix.app }}
           push_latest: "false"
-      - name: Run the platform test configurations
+      # the folder's configurations belong to one of its apps: leave out those that Storage has under another app. One
+      # that no app has stays in, so its job fails
+      - id: configs
+        name: Test configurations of this app
         if: env.KBC_TEST_PROJECT_CONFIGS != '' && env.KBC_STORAGE_TOKEN != ''
+        env:
+          APP: ${{ matrix.app }}
+          FOLDER: ${{ matrix.folder }}
+          MATRIX: ${{ needs.plan.outputs.matrix }}
+        run: |
+          host=${KBC_HOST#*://}
+          has() {  # app, configuration id
+            curl -sf --retry 3 --max-time 30 -o /dev/null -H "X-StorageApi-Token: $KBC_STORAGE_TOKEN" \
+              "https://${host%%/*}/v2/storage/components/$1/configs/$2"
+          }
+          others=$(jq -r --arg f "$FOLDER" --arg a "$APP" '.include[] | select(.folder == $f and .app != $a) | .app' <<<"$MATRIX")
+          list=
+          for id in $KBC_TEST_PROJECT_CONFIGS; do
+            owner=
+            if [ -n "$others" ] && ! has "$APP" "$id"; then
+              for other in $others; do
+                if has "$other" "$id"; then owner=$other; fi
+              done
+            fi
+            if [ -n "$owner" ]; then echo "$id belongs to $owner"; else list="$list $id"; fi
+          done
+          echo "list=${list# }" >> "$GITHUB_OUTPUT"
+          if [ -z "$list" ]; then
+            echo "::notice title=no platform test for this app::$APP: no configuration in KBC_TEST_PROJECT_CONFIGS of ci-$FOLDER belongs to it"
+          fi
+      - name: Run the platform test configurations
+        if: steps.configs.outputs.list != ''
         uses: keboola/action-run-configs-parallel@671d17478bda6e777b0e4675f8179091751e1008
         with:
           host: ${{ env.KBC_HOST }}
           token: ${{ env.KBC_STORAGE_TOKEN }}
           componentId: ${{ matrix.app }}
           tag: ${{ env.TAG }}
-          configs: ${{ env.KBC_TEST_PROJECT_CONFIGS }}
+          configs: ${{ steps.configs.outputs.list }}
