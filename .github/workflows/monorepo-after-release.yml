@@ -40,7 +40,14 @@ jobs:
         run: |
           # The event carries the description as it was when the run started; a re-run must see today's text.
           description="$RUNNER_TEMP/description.md"
-          gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '.body // ""' > "$description"
+          if ! gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '.body // ""' > "$description"; then
+            if [ "$LEVEL" = error ]; then
+              echo "::error::cannot read the description of pull request $PR"
+              exit 1
+            fi
+            echo "::warning::cannot read the description of pull request $PR"
+            exit 0
+          fi
           # the run is on GitHub's merge of the pull request into the current base: its first parent is the base
           "$KIT/tools/release" description-check --base "$(git rev-parse HEAD^1)" --body-file "$description" \
             --level "$LEVEL"
