@@ -12,12 +12,18 @@ inputs:
   fetch_depth:
     description: fetch-depth of the monorepo checkout (0 = full history)
     default: "1"
+  ref:
+    description: >-
+      Ref of the monorepo to check out; empty = the commit of the event (the default of actions/checkout). A job that
+      must see the branch as it is NOW, not as it was when the run started, passes the branch (`refs/heads/main`)
+    default: ""
 runs:
   using: composite
   steps:
     - uses: actions/checkout@v4
       with:
         fetch-depth: ${{ inputs.fetch_depth }}
+        ref: ${{ inputs.ref }}
     - name: Kit deploy key is set
       if: inputs.kit_path != '.'
       shell: bash

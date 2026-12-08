@@ -21,6 +21,7 @@ which tool runs when. What the steps do: the kit's `docs/release.md`.
 | `monorepo-after-release.yml` | `after-release` on `pull_request`, also when the description is edited | the `After release` section of the PR description (kit: `docs/release.md`) |
 | `monorepo-test-image.yml` | `test-image` on push to branches other than `main` | build and push test images, run test configs |
 | `monorepo-publish.yml` | `publish` on push to `main` and `workflow_dispatch` | release raised versions; a dispatch is a dry run |
+| `monorepo-drift.yml` | `drift` on `schedule` (weekly) and `workflow_dispatch` | live Developer Portal tags against the versions on `main`; a red run asks Component Factory Bot for a CFTL ticket |
 
 Separate workflows, because a monorepo runs them on different events with different rules: the PR checks give the
 required check `ci-ok`, test images build on every branch push and are cancelled by the next push, a release on
@@ -28,12 +29,22 @@ required check `ci-ok`, test images build on every branch push and are cancelled
 not start the whole CI again. One caller file per workflow keeps those triggers and concurrency apart. (The per-repo
 pipeline needs one workflow: one push event drives test, build and deploy there.)
 
+`monorepo-drift.yml` is apart from the others: it runs on a schedule, only reads the Developer Portal
+(`tools/release drift`) and is not a required check, so it never blocks a PR or a release. The report is in the run
+summary. A run of `main` checks out `main` as it is after the wait for running publish runs, not the commit the run
+started with. Only a red run (a tag differs, an app cannot be read, the check could not run) uploads the report as the
+artifact `drift-report-<run attempt>` and calls Component Factory Bot (`keboola/ticket-factory-agent`,
+`POST /github/drift`) with a GitHub Actions OIDC token and an empty body; the bot verifies the token, downloads the
+artifact of that run attempt itself and files or rewrites the CFTL ticket `Developer Portal drift: <repo>`. No secret
+is shared with the bot. A run from another branch than the caller's `main`, or with this file from another branch than
+`master`, is a test for the bot: it answers what it would do and writes nothing.
+
 The steps the jobs share are composite actions in `actions/monorepo/`; the workflows hold only the plans, the
 matrices and the order of steps:
 
 | Action | Does | Used by |
 |--------|------|---------|
-| `checkout` | the monorepo, then the kit's `main` into `kit_path` with the deploy key (when not `.`) | every job |
+| `checkout` | the monorepo (the event's commit, or `ref` when given), then the kit's `main` into `kit_path` with the deploy key (when not `.`) | every job |
 | `build` | Docker Hub login, `tools/release build` as `<app>:latest` | test-image, publish |
 | `release-tag` | the version must be higher than the live tag (`tools/release publish-check`); a dry run only warns | publish, follow |
 | `ecr-tag` | ECR login, the tag must be `absent` (publish) or `present` (follow); a dry run only warns | publish, follow |
@@ -46,19 +57,26 @@ Inputs:
 |-------|-----------|---------|-------------|
 | `kit-path` | all | `.` | Where the kit is: `.` in the kit itself; a subfolder (e.g. `public`) gets `keboola/components` `main` checked out with the read-only deploy key in the caller's secret `PUBLIC_KIT_DEPLOY_KEY` |
 | `folder` | publish | `""` | Folder to dry-run on `workflow_dispatch` |
+| `test-red` | drift | `false` | Branch tests only: end the check red although nothing differs, to test the report upload and the bot call. Ignored on `main` |
 
 A caller must:
 - pass `secrets: inherit`: the jobs read the caller's repository secrets and variables, and the `ci-<folder>` and
   `release-<vendor>` environments of the caller repo;
 - grant `contents: read`, `actions: read` and `pull-requests: read` to `ci` (publish: `contents: read`;
-  after-release: `contents: read` and `pull-requests: read`); a called workflow cannot raise them, and a caller
-  that grants less than a job here asks for does not start at all. This also hits "Re-run all jobs" on a run
+  after-release: `contents: read` and `pull-requests: read`; drift: `contents: read`, `actions: read` and
+  `id-token: write`, which lets the job ask GitHub for the OIDC token); a called workflow cannot raise them, and a
+  caller that grants less than a job here asks for does not start at all. This also hits "Re-run all jobs" on a run
   made before the caller got a permission (the run keeps its old caller file and takes the workflow here anew):
   update the PR's branch instead, a new run has the caller file of the current base branch;
 - keep its own `concurrency` group; the workflows here set none, because a shared group cancels the caller;
 - keep the `ci-ok` job itself (`needs: ci`, fails unless `needs.ci.result` is `success`), so the required check of
   its merge-queue ruleset keeps the name `ci-ok`. A job of a called workflow reports as `<caller job> / <job>`;
-- keep the `PUBLISH_ENABLED` switch on its `publish` job: the repo decides whether a push to `main` releases.
+- keep the `PUBLISH_ENABLED` switch on its `publish` job: the repo decides whether a push to `main` releases;
+- for drift: name the caller file `.github/workflows/drift.yml` (the bot checks the name), trigger it only on
+  `schedule` and `workflow_dispatch`, and set the secret `TICKET_FACTORY_URL` (the bot's `https://` address, no
+  path). It is a secret only to keep the address out of the logs of a public repository, which print variables in
+  clear. Without the secret the run is still red, but no ticket is filed. It uses the same
+  `KBC_DEVELOPERPORTAL_USERNAME_<VENDOR>` / `KBC_DEVELOPERPORTAL_PASSWORD_<VENDOR>` as test-image.
 
 ```yaml
 jobs:
@@ -80,6 +98,14 @@ PRs. So treat a PR here like a change to the release workflows themselves:
   PR and set every ref back to `@master` in this PR: `grep -rn '@<branch>' .github actions` must find nothing.
   A publish dry run cannot run from a branch (the release environments allow only `main`); start one from `main`
   (Actions > publish > Run workflow) right after the merge.
+  Drift: change no component and no `version`, in no test. On the caller branch give `drift.yml` a temporary `push`
+  trigger: that run must be green and must not call the bot. Then pass `test-red: true` (ignored on `main`): the run
+  ends red although nothing differs, uploads the report and calls the bot, which must answer `"mode":"test"` with
+  `would_create` or `would_update` and `"report":"read"` (the step log prints the answer); no ticket may appear in
+  Linear. Close that PR unmerged. This test always writes a report, so it does not cover a run that fails before the
+  report exists (the checkout failed, the check timed out). Such a run still calls the bot, on purpose. For a run of
+  `main` the bot then files the ticket and says in it that the run wrote no report; for a branch test it writes
+  nothing, as always. Only the bot's own tests cover that path.
 - **Kit first, then here:** the kit's tools move with the kit's `main`, the workflows with `master` here. A workflow
   change that needs a new or changed tool: merge the kit PR first (the tool must keep working with the workflows
   still on `master`), then the PR here. Removing a tool: first the PR here that stops calling it, then the kit PR.
