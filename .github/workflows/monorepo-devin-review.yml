@@ -65,22 +65,29 @@ jobs:
           fi
 
           # What Devin's latest status on the commit says. Only a status written by Devin's own account counts: anyone with
-          # write access can post a status of the same name. The API returns the newest first.
+          # write access can post a status of the same name. The API returns the newest first, 100 a page: every page is
+          # read, so Devin's status is found also behind 100 newer statuses of others.
           # At its spend limit Devin posts "success" with a description like "Full review skipped: auto-review spend limit
           # reached": that is no review (same rule as scripts/devin-status.sh in the kit).
-          VERDICT='[.[] | select(.context == "Devin Review" and .creator.id == $devin)][0] as $s
-            | if $s == null then "wait none"
-              else ($s.description // "") as $d
-              | if ($d | test("merge conflict"; "i")) then "conflict \($d)"
-                elif ($d | test("spend limit|no credits|skip"; "i")) then "skipped \($d)"
-                elif $s.state == "success" then "done"
-                elif $s.state == "pending" then "wait pending"
-                else "failed \($s.state): \($d)" end
-              end'
+          VERDICT='if $s == null then "wait none"
+            else ($s.description // "") as $d
+            | if ($d | test("merge conflict"; "i")) then "conflict \($d)"
+              elif ($d | test("spend limit|no credits|skip"; "i")) then "skipped \($d)"
+              elif $s.state == "success" then "done"
+              elif $s.state == "pending" then "wait pending"
+              else "failed \($s.state): \($d)" end
+            end'
 
           deadline=$(( $(date +%s) + WAIT_SECONDS ))
           while :; do
-            verdict=$(api "repos/$REPO/commits/$SHA/statuses?per_page=100" --jq "$DEVIN_ID as \$devin | $VERDICT") || verdict="wait unreadable"
+            # One line of JSON for each status of Devin, newest first, over all pages; the first line is its latest word.
+            if devin=$(api "repos/$REPO/commits/$SHA/statuses?per_page=100" --paginate \
+                --jq ".[] | select(.context == \"Devin Review\" and .creator.id == $DEVIN_ID) | {state, description} | tojson"); then
+              latest=$(printf '%s\n' "$devin" | sed -n 1p)
+              verdict=$(jq -rn --argjson s "${latest:-null}" "$VERDICT")
+            else
+              verdict="wait unreadable"
+            fi
             case "$verdict" in
               done) echo "Devin Review finished on $SHA."; exit 0 ;;
               skipped*) echo "::error::Devin did not review the last commit ($SHA): \"${verdict#skipped }\". A human decides: raise the limit in Devin and push again, or an admin or maintainer adds the label '$SKIP_LABEL'. Do not comment /devin review."; exit 1 ;;
