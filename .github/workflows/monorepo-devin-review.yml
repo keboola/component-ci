@@ -1,0 +1,96 @@
+# Devin Review gate for a monorepo: green when Devin (the code review bot, account devin-ai-integration[bot]) has
+# reviewed the LAST commit of the pull request. Devin never approves; it posts findings as review threads and reports
+# on the commit status "Devin Review" (pending, then success, also with findings). Open threads are kept from merging
+# by a ruleset of the caller repo (required conversation resolution), not by this check.
+#
+# Caller: `devin-review` on pull_request (types opened, synchronize, reopened, labeled, unlabeled) and merge_group,
+# with `statuses: read`, `pull-requests: read` and `issues: read` on the calling job, its own concurrency group and
+# its own `devin-review` job (`needs:` the calling job), which is the check to require. See README.md.
+#
+# The same rules as the kit's scripts/devin-status.sh: a status that says the review was skipped (spend limit, no
+# credits) is no review, although its state is success.
+#
+# Limit: a pull_request run takes the caller file from the pull request itself, so a pull request that edits its
+# caller file can make the caller's check pass. The steps here come from `master` and cannot be changed that way.
+name: monorepo-devin-review
+on:
+  workflow_call:
+permissions: {}
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      statuses: read
+      pull-requests: read
+      issues: read
+    steps:
+      # A pull request enters the queue only with this check green, and a new commit removes it from the queue,
+      # so there is nothing left to check on the queue's temporary commit.
+      - name: Nothing to check in the merge queue
+        if: github.event_name == 'merge_group'
+        run: echo "Checked on the pull request."
+      - name: Devin Review finished on the last commit
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          : "${REPO:?}" "${PR:?}" "${SHA:?}"
+          WAIT_SECONDS="${WAIT_SECONDS:-300}"; STEP_SECONDS="${STEP_SECONDS:-20}"
+          SKIP_LABEL="${SKIP_LABEL:-skip-devin-review}"; DEVIN_ID="${DEVIN_ID:-158243242}"
+
+          # One API read, tried three times: a short outage of the API must not turn the check red.
+          api() { local i; for i in 1 2 3; do gh api "$@" 2>/dev/null && return 0; sleep 3; done; return 1; }
+
+          # Emergency exit: the label counts only when a repository admin or maintainer set it. It is read live
+          # (a re-run keeps the old event payload), and the name of the person goes to the log and the job summary.
+          # Any read that fails here means "no valid label": the check then goes on to Devin's status.
+          labelled=$(api "repos/$REPO/pulls/$PR" --jq "any(.labels[]; .name == \"$SKIP_LABEL\")") || labelled=false
+          if [ "$labelled" = "true" ]; then
+            actor=$(api "repos/$REPO/issues/$PR/events?per_page=100" --paginate \
+              --jq ".[] | select(.event == \"labeled\" and .label.name == \"$SKIP_LABEL\") | .actor.login") || actor=""
+            actor=$(printf '%s\n' "$actor" | tail -n 1)
+            role=none
+            if [ -n "$actor" ]; then role=$(api "repos/$REPO/collaborators/$actor/permission" --jq '.role_name') || role=none; fi
+            if [ "$role" = "admin" ] || [ "$role" = "maintain" ]; then
+              msg="Devin Review is not required for this pull request: label '$SKIP_LABEL' set by @$actor ($role)."
+              echo "::warning::$msg"; echo "$msg" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+              exit 0
+            fi
+            echo "::warning::Label '$SKIP_LABEL' was set by '${actor:-unknown}' (role: $role). Only an admin or maintainer can skip Devin Review; the label is ignored."
+          fi
+
+          # What Devin's latest status on the commit says. Only a status written by Devin's own account counts: anyone with
+          # write access can post a status of the same name. The API returns the newest first.
+          # At its spend limit Devin posts "success" with a description like "Full review skipped: auto-review spend limit
+          # reached": that is no review (same rule as scripts/devin-status.sh in the kit).
+          VERDICT='[.[] | select(.context == "Devin Review" and .creator.id == $devin)][0] as $s
+            | if $s == null then "wait none"
+              else ($s.description // "") as $d
+              | if ($d | test("merge conflict"; "i")) then "conflict \($d)"
+                elif ($d | test("spend limit|no credits|skip"; "i")) then "skipped \($d)"
+                elif $s.state == "success" then "done"
+                elif $s.state == "pending" then "wait pending"
+                else "failed \($s.state): \($d)" end
+              end'
+
+          deadline=$(( $(date +%s) + WAIT_SECONDS ))
+          while :; do
+            verdict=$(api "repos/$REPO/commits/$SHA/statuses?per_page=100" --jq "$DEVIN_ID as \$devin | $VERDICT") || verdict="wait unreadable"
+            case "$verdict" in
+              done) echo "Devin Review finished on $SHA."; exit 0 ;;
+              skipped*) echo "::error::Devin did not review the last commit ($SHA): \"${verdict#skipped }\". A human decides: raise the limit in Devin and push again, or an admin or maintainer adds the label '$SKIP_LABEL'. Do not comment /devin review."; exit 1 ;;
+              conflict*) echo "::error::Devin does not review a pull request with merge conflicts ($SHA). Resolve the conflicts with the base branch and push."; exit 1 ;;
+              failed*) echo "::error::Devin Review reported '${verdict#failed }' on the last commit ($SHA)."; exit 1 ;;
+            esac
+            if [ "$(date +%s)" -ge "$deadline" ]; then
+              echo "::error::Devin Review has not finished on the last commit ($SHA): status '${verdict#wait }'. This check runs again by itself when Devin finishes."
+              exit 1
+            fi
+            echo "Devin Review is '${verdict#wait }' on $SHA, waiting..."
+            sleep "$STEP_SECONDS"
+          done
