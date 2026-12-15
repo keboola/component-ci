@@ -43,8 +43,19 @@ jobs:
           WAIT_SECONDS="${WAIT_SECONDS:-300}"; STEP_SECONDS="${STEP_SECONDS:-20}"
           SKIP_LABEL="${SKIP_LABEL:-skip-devin-review}"; DEVIN_ID="${DEVIN_ID:-158243242}"
 
-          # One API read, tried three times: a short outage of the API must not turn the check red.
-          api() { local i; for i in 1 2 3; do gh api "$@" 2>/dev/null && return 0; sleep 3; done; return 1; }
+          # One API read, tried three times: a short outage of the API must not turn the check red. Only the output of
+          # the try that succeeded is passed on: a failed try can have printed an error body or the first pages.
+          api() {
+            local i out
+            for i in 1 2 3; do
+              if out=$(gh api "$@" 2>/dev/null); then
+                if [ -n "$out" ]; then printf '%s\n' "$out"; fi
+                return 0
+              fi
+              sleep 3
+            done
+            return 1
+          }
 
           # Emergency exit: the label counts only when a repository admin or maintainer set it. It is read live
           # (a re-run keeps the old event payload), and the name of the person goes to the log and the job summary.
