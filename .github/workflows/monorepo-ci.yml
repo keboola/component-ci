@@ -183,7 +183,7 @@ jobs:
         run: uvx pytest@9.0.2 tools/tests -q -p no:cacheprovider
 
   # Has Devin Review reviewed the last commit? The rules are the kit's scripts/devin-status.sh, the same that
-  # ready-pr.sh follows; only its DONE passes. The job reads the state once and does not wait: when Devin is not done
+  # ready-pr.sh follows; only its "DONE: Devin Review finished" passes. The job reads the state once and does not wait: when Devin is not done
   # the job fails, and monorepo-devin-rerun.yml runs it again after Devin's `success`. It is the last job, so that it
   # reads as late as it can. Not in the merge queue: Devin never sees the queue's commit.
   devin:

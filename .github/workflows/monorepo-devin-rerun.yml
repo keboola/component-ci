@@ -1,6 +1,6 @@
-# Runs the failed jobs of a pull request's CI again when Devin Review reports `success` on its last commit, so the
-# `devin` job of monorepo-ci.yml reads Devin's state once more and `ci-ok` can turn green. Nothing waits for Devin in
-# CI: this workflow is started by Devin's own status.
+# Runs the failed jobs of a pull request's CI again when Devin Review reports `success` on its last commit and the
+# `devin` job of that run has failed, so the `devin` job of monorepo-ci.yml reads Devin's state once more and
+# `ci-ok` can turn green. Nothing waits for Devin in CI: this workflow is started by Devin's own status.
 #
 # Caller: a workflow on `status` only (GitHub runs it from the default branch), `permissions: {}` on the workflow and
 # `actions: write`, `pull-requests: read`, `contents: read` on the calling job.
