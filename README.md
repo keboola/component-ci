@@ -22,6 +22,7 @@ which tool runs when. What the steps do: the kit's `docs/release.md`.
 | `monorepo-test-image.yml` | `test-image` on push to branches other than `main` | build and push test images, run test configs |
 | `monorepo-publish.yml` | `publish` on push to `main` and `workflow_dispatch` | release raised versions; a dispatch is a dry run |
 | `monorepo-drift.yml` | `drift` on `schedule` (weekly) and `workflow_dispatch` | live Developer Portal tags against the versions on `main`; a red run asks Component Factory Bot for a CFTL ticket |
+| `monorepo-devin-rerun.yml` | `devin-rerun` on `status` | when Devin Review reports `success` on the last commit of a pull request and the `devin` job of its `ci` run has failed: runs the failed jobs of that run again |
 
 Separate workflows, because a monorepo runs them on different events with different rules: the PR checks give the
 required check `ci-ok`, test images build on every branch push and are cancelled by the next push, a release on
@@ -39,6 +40,34 @@ artifact of that run attempt itself and files or rewrites the CFTL ticket `Devel
 is shared with the bot. A run from another branch than the caller's `main`, or with this file from another branch than
 `master`, is a test for the bot: it answers what it would do and writes nothing.
 
+With the input `devin-review: true`, `monorepo-ci.yml` has one more job, `devin`: it fails until Devin Review has
+reviewed the last commit of the pull request, so `ci-ok` stays the one required check. Devin Review (account
+`devin-ai-integration[bot]`) never approves: it posts findings as review threads and reports on the commit status
+`Devin Review` (`pending`, then `success`, also with findings).
+- **The rules** are the kit's `scripts/devin-status.sh`, the script `ready-pr.sh` follows too. Only its answer
+  "DONE: Devin Review finished" passes. `WAIT`, `ACT` and `HUMAN` fail the job, and so does the `DONE` that says
+  Devin Review does not run in the repository; the line says why. Only statuses written by Devin's own account
+  count.
+- **Nothing waits for Devin.** The job reads the state once, as the last job of `ci`. On a small pull request Devin
+  is often not done by then (its `success` must also be 2 minutes old). When it is not, `ci-ok` is red until Devin
+  reports `success`: that status starts the caller's `status` workflow (`monorepo-devin-rerun.yml`), which waits
+  2 minutes and, when the `devin` job of the commit's `ci` run has failed, runs the failed jobs of that run again.
+  A run that is still in progress cannot be run again: a `devin` job that has not started reads the new state
+  itself; for one that has started, the workflow waits up to 5 minutes for the run to end, then fails and asks for
+  a rerun by hand.
+- **No emergency exit.** At Devin's spend limit, or when Devin skips a review, the job stays red on every pull
+  request until a human puts Devin right, or the caller sets `devin-review: false`.
+- **Merge queue:** the job does not run. A pull request enters the queue only with `ci-ok` green, and a new commit
+  removes it from the queue.
+- **Open findings** are not this check's job: require conversation resolution in a ruleset of the repository.
+- **Limits.** The job checks out the base branch, so a pull request cannot change the script or the settings that
+  judge it. A `pull_request` run still takes the caller file from the pull request itself: one that edits its caller
+  file (`devin-review: false`) can pass, as with every other rule of `ci`. When the `devin` job has failed, the
+  rerun starts every failed job of the run again, also failed component tests. When one commit is the head of two
+  open pull requests, only the newest `ci` run is started again. A pull request from a fork is not run again by the
+  workflow: when Devin finishes it late, someone runs its failed jobs again by hand. A pull request with a merge
+  conflict gets no `ci` run at all (GitHub starts none).
+
 The steps the jobs share are composite actions in `actions/monorepo/`; the workflows hold only the plans, the
 matrices and the order of steps:
 
@@ -55,9 +84,11 @@ Inputs:
 
 | Input | Workflows | Default | Description |
 |-------|-----------|---------|-------------|
-| `kit-path` | all | `.` | Where the kit is: `.` in the kit itself; a subfolder (e.g. `public`) gets `keboola/components` `main` checked out with the read-only deploy key in the caller's secret `PUBLIC_KIT_DEPLOY_KEY` |
+| `kit-path` | all but devin-rerun | `.` | Where the kit is: `.` in the kit itself; a subfolder (e.g. `public`) gets `keboola/components` `main` checked out with the read-only deploy key in the caller's secret `PUBLIC_KIT_DEPLOY_KEY` |
 | `folder` | publish | `""` | Folder to dry-run on `workflow_dispatch` |
 | `test-red` | drift | `false` | Branch tests only: end the check red although nothing differs, to test the report upload and the bot call. Ignored on `main` |
+| `devin-review` | ci | `false` | `true` where Devin Review reviews pull requests: adds the `devin` job |
+| `ci-workflow` | devin-rerun | `ci.yml` | File name of the caller of `monorepo-ci.yml` in the caller repo |
 
 A caller must:
 - pass `secrets: inherit`: the jobs read the caller's repository secrets and variables, and the `ci-<folder>` and
@@ -71,6 +102,10 @@ A caller must:
 - keep its own `concurrency` group; the workflows here set none, because a shared group cancels the caller;
 - keep the `ci-ok` job itself (`needs: ci`, fails unless `needs.ci.result` is `success`), so the required check of
   its merge-queue ruleset keeps the name `ci-ok`. A job of a called workflow reports as `<caller job> / <job>`;
+- grant `statuses: read` in the caller of `monorepo-ci.yml`, whether it sets `devin-review` or not: the `devin` job
+  asks for it, and GitHub checks the permissions of every job before it looks at the job's `if`;
+- for `devin-review: true`: add a workflow on `status` only that calls `monorepo-devin-rerun.yml`, with
+  `permissions: {}` on the workflow and `actions: write`, `pull-requests: read`, `contents: read` on the calling job;
 - keep the `PUBLISH_ENABLED` switch on its `publish` job: the repo decides whether a push to `main` releases;
 - for drift: name the caller file `.github/workflows/drift.yml` (the bot checks the name), trigger it only on
   `schedule` and `workflow_dispatch`, and set the secret `TICKET_FACTORY_URL` (the bot's `https://` address, no

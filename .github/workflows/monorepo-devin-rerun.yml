@@ -1,0 +1,91 @@
+# Runs the failed jobs of a pull request's CI again when Devin Review reports `success` on its last commit and the
+# `devin` job of that run has failed, so the `devin` job of monorepo-ci.yml reads Devin's state once more and
+# `ci-ok` can turn green. Nothing waits for Devin in CI: this workflow is started by Devin's own status.
+#
+# Caller: a workflow on `status` only (GitHub runs it from the default branch), `permissions: {}` on the workflow and
+# `actions: write`, `pull-requests: read`, `contents: read` on the calling job.
+name: monorepo-devin-rerun
+on:
+  workflow_call:
+    inputs:
+      ci-workflow:
+        description: File name of the caller of monorepo-ci.yml in the caller repo
+        type: string
+        default: ci.yml
+permissions:
+  actions: write
+  contents: read
+  pull-requests: read
+jobs:
+  rerun:
+    # 158243242 is the account devin-ai-integration[bot]; anyone with write access can post a status with this name
+    if: >-
+      github.event_name == 'status' && github.event.context == 'Devin Review' && github.event.state == 'success'
+      && github.event.sender.id == 158243242
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # Devin often posts two `success` statuses a few seconds apart: one at a time for a commit, so that two runs
+    # of this job do not both ask for the same rerun
+    concurrency:
+      group: devin-rerun-${{ github.event.sha }}
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.event.sha }}
+          CI: ${{ inputs.ci-workflow }}
+        run: |
+          set -euo pipefail
+          # Only the last commit of an open pull request: a rerun of an older commit's run would cancel the newer
+          # run in the same concurrency group. Asked again before every rerun: a push can come while this waits.
+          # A lookup that fails stops the step: called inside `if`, the function would otherwise go on with an
+          # empty answer, and an unknown head must never count as the head. GitHub does not answer this question
+          # for a pull request from a fork: those are not run again (README, Limits).
+          is_head() {
+            local n
+            if ! n=$(gh api "repos/$REPO/commits/$SHA/pulls" --jq "[.[] | select(.state == \"open\" and .head.sha == \"$SHA\")] | length"); then
+              echo "::error::cannot read the pull requests of $SHA"
+              exit 1
+            fi
+            [[ $n =~ ^[1-9][0-9]*$ ]]
+          }
+          # status and conclusion of the `devin` job of the run, e.g. "completed failure"; empty when it is not listed
+          devin_job() {
+            local jobs
+            # `|| return 1`: errexit is off inside a command substitution, and the callers stop on a failed assignment
+            jobs=$(gh api --paginate "repos/$REPO/actions/runs/$run/jobs?per_page=100" \
+              --jq '.jobs[] | select(.name | test("(^|/ )devin$")) | "\(.status) \(.conclusion // "none")"') || return 1
+            tail -n 1 <<<"$jobs"
+          }
+          if ! is_head; then echo "$SHA is not the last commit of an open pull request"; exit 0; fi
+          # The kit's rule: Devin posts its findings just before the status flips, so a `success` counts after 2 min.
+          sleep 125
+          run=$(gh api "repos/$REPO/actions/workflows/$CI/runs?head_sha=$SHA&event=pull_request&per_page=50" \
+            --jq '.workflow_runs | sort_by(.run_number) | last | .id // empty')
+          if [ -z "$run" ]; then echo "no $CI run on $SHA: nothing to run again"; exit 0; fi
+          for _ in $(seq 1 20); do
+            # an assignment, so that a failed read stops the step
+            state=$(gh api "repos/$REPO/actions/runs/$run" --jq '"\(.status) \(.conclusion // "none")"')
+            read -r status conclusion <<<"$state"
+            if [ "$status" = completed ]; then
+              if [ "$conclusion" = success ]; then echo "run $run is green already"; exit 0; fi
+              # only when the `devin` job itself failed: otherwise there is nothing to read again, and the other
+              # failed jobs (component tests) are not this workflow's to start
+              devin=$(devin_job)
+              if [ "$devin" != "completed failure" ]; then echo "run $run ($conclusion): its devin job is \"$devin\", nothing to read again"; exit 0; fi
+              if ! is_head; then echo "$SHA is no longer the last commit of the pull request"; exit 0; fi
+              gh api -X POST "repos/$REPO/actions/runs/$run/rerun-failed-jobs" > /dev/null
+              echo "run $run ($conclusion): failed jobs started again"
+              exit 0
+            fi
+            # A run in progress cannot be run again. A `devin` job that has not started reads Devin's state itself,
+            # and from now on that state is old enough. One that has started may have read it too early: wait for
+            # the run to end.
+            devin=$(devin_job)
+            case "$devin" in
+              in_progress*|completed*) sleep 15 ;;
+              *) echo "run $run is in progress and its devin job has not started (\"$devin\"): it reads Devin itself"; exit 0 ;;
+            esac
+          done
+          echo "::error::run $run did not end in 5 min after its devin job started; run its failed jobs again by hand"
+          exit 1
