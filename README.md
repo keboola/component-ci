@@ -47,8 +47,8 @@ reviewed the last commit of the pull request, so `ci-ok` stays the one required 
 - **The rules** are the kit's `scripts/devin-status.sh`, the script `ready-pr.sh` follows too. Only its `DONE`
   passes; `WAIT`, `ACT` and `HUMAN` fail the job and the line says why. Only statuses written by Devin's own account
   count.
-- **Nothing waits for Devin.** The job reads the state once. It is the last job of `ci`, so Devin has usually
-  finished by then. When it has not, `ci-ok` is red until Devin reports `success`: that status starts the caller's
+- **Nothing waits for Devin.** The job reads the state once, as the last job of `ci`. On a small pull request Devin
+  is often not done by then (its `success` must also be 2 minutes old). When it is not, `ci-ok` is red until Devin reports `success`: that status starts the caller's
   `status` workflow (`monorepo-devin-rerun.yml`), which runs the failed jobs of the commit's `ci` run again 2 minutes
   later. A run that is still in progress cannot be run again: a `devin` job that has not started reads the new state
   itself; for one that has started, the workflow waits for the run to end.
@@ -57,10 +57,12 @@ reviewed the last commit of the pull request, so `ci-ok` stays the one required 
 - **Merge queue:** the job does not run. A pull request enters the queue only with `ci-ok` green, and a new commit
   removes it from the queue.
 - **Open findings** are not this check's job: require conversation resolution in a ruleset of the repository.
-- **Limits.** A `pull_request` run takes the caller file from the pull request itself, so a pull request that edits
-  its caller file can pass; the steps here cannot be changed that way. A pull request that is already open gets the
-  check only at its next push, label change or reopen, and one with a merge conflict gets none (GitHub starts no
-  `pull_request` run there). Require the check only after the caller files are on the default branch.
+- **Limits.** The job checks out the base branch, so a pull request cannot change the script or the settings that
+  judge it. A `pull_request` run still takes the caller file from the pull request itself: one that edits its caller
+  file (`devin-review: false`) can pass, as with every other rule of `ci`. The rerun starts every failed job of the
+  run again, also failed component tests. When one commit is the head of two open pull requests, only the newest
+  `ci` run is started again. A pull request from a fork is not run again by the workflow: when Devin finishes it
+  late, someone runs its failed jobs again by hand. A pull request with a merge conflict gets no `ci` run at all (GitHub starts none).
 
 The steps the jobs share are composite actions in `actions/monorepo/`; the workflows hold only the plans, the
 matrices and the order of steps:

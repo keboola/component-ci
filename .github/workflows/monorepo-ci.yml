@@ -184,8 +184,8 @@ jobs:
 
   # Has Devin Review reviewed the last commit? The rules are the kit's scripts/devin-status.sh, the same that
   # ready-pr.sh follows; only its DONE passes. The job reads the state once and does not wait: when Devin is not done
-  # the job fails, and monorepo-devin-rerun.yml runs it again after Devin's `success`. It is the last job, so on most
-  # pull requests Devin has finished by then. Not in the merge queue: Devin never sees the queue's commit.
+  # the job fails, and monorepo-devin-rerun.yml runs it again after Devin's `success`. It is the last job, so that it
+  # reads as late as it can. Not in the merge queue: Devin never sees the queue's commit.
   devin:
     needs: [verify, rules]
     if: ${{ !cancelled() && inputs.devin-review && github.event_name == 'pull_request' }}
@@ -200,6 +200,9 @@ jobs:
         with:
           kit_path: ${{ inputs.kit-path }}
           kit_ssh_key: ${{ secrets.PUBLIC_KIT_DEPLOY_KEY }}
+          # the base branch, not the pull request: the script and the settings it reads (ship.local.sh) must not
+          # come from the change they judge
+          ref: refs/heads/${{ github.event.pull_request.base.ref }}
       - name: Devin Review on the last commit
         env:
           GH_TOKEN: ${{ github.token }}
@@ -209,7 +212,8 @@ jobs:
         run: |
           verdict=$("$KIT/scripts/devin-status.sh" "$PR")
           echo "$verdict"
+          # only the DONE of a finished review: "Devin Review does not run in this repository" is DONE too
           case "$verdict" in
-            DONE:*) ;;
+            "DONE: Devin Review finished"*) ;;
             *) echo "::error::$(head -1 <<<"$verdict")"; exit 1 ;;
           esac
