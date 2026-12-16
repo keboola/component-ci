@@ -33,28 +33,36 @@ jobs:
         run: |
           set -euo pipefail
           # Only the last commit of an open pull request: a rerun of an older commit's run would cancel the newer
-          # run in the same concurrency group.
-          open=$(gh api "repos/$REPO/commits/$SHA/pulls" --jq "[.[] | select(.state == \"open\" and .head.sha == \"$SHA\")] | length")
-          if [ "$open" = "0" ]; then echo "$SHA is not the last commit of an open pull request"; exit 0; fi
+          # run in the same concurrency group. Asked again before every rerun: a push can come while this waits.
+          is_head() {
+            local n
+            n=$(gh api "repos/$REPO/commits/$SHA/pulls" --jq "[.[] | select(.state == \"open\" and .head.sha == \"$SHA\")] | length")
+            [ "$n" != "0" ]
+          }
+          if ! is_head; then echo "$SHA is not the last commit of an open pull request"; exit 0; fi
           # The kit's rule: Devin posts its findings just before the status flips, so a `success` counts after 2 min.
           sleep 125
           run=$(gh api "repos/$REPO/actions/workflows/$CI/runs?head_sha=$SHA&event=pull_request&per_page=50" \
             --jq '.workflow_runs | sort_by(.run_number) | last | .id // empty')
           if [ -z "$run" ]; then echo "no $CI run on $SHA: nothing to run again"; exit 0; fi
-          for _ in 1 2 3 4 5 6 7 8; do
+          for _ in $(seq 1 20); do
             read -r status conclusion < <(gh api "repos/$REPO/actions/runs/$run" --jq '"\(.status) \(.conclusion // "none")"')
             if [ "$status" = completed ]; then
               if [ "$conclusion" = success ]; then echo "run $run is green already"; exit 0; fi
+              if ! is_head; then echo "$SHA is no longer the last commit of the pull request"; exit 0; fi
               gh api -X POST "repos/$REPO/actions/runs/$run/rerun-failed-jobs" > /dev/null
               echo "run $run ($conclusion): failed jobs started again"
               exit 0
             fi
-            # A run in progress cannot be run again. If its `devin` job has not finished, that job reads Devin's
-            # state itself; if it has, wait for the run to end.
+            # A run in progress cannot be run again. A `devin` job that has not started reads Devin's state itself,
+            # and from now on that state is old enough. One that has started may have read it too early: wait for
+            # the run to end.
             devin=$(gh api --paginate "repos/$REPO/actions/runs/$run/jobs?per_page=100" \
               --jq '[.jobs[] | select(.name | test("(^|/ )devin$")) | .status] | join(",")')
-            if [ "$devin" != completed ]; then echo "run $run is in progress and its devin job is \"$devin\": it reads Devin itself"; exit 0; fi
-            sleep 30
+            case "$devin" in
+              in_progress|completed) sleep 15 ;;
+              *) echo "run $run is in progress and its devin job has not started (\"$devin\"): it reads Devin itself"; exit 0 ;;
+            esac
           done
-          echo "::error::run $run did not end in 4 min after its devin job; run its failed jobs again by hand"
+          echo "::error::run $run did not end in 5 min after its devin job started; run its failed jobs again by hand"
           exit 1

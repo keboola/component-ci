@@ -50,7 +50,8 @@ reviewed the last commit of the pull request, so `ci-ok` stays the one required 
 - **Nothing waits for Devin.** The job reads the state once. It is the last job of `ci`, so Devin has usually
   finished by then. When it has not, `ci-ok` is red until Devin reports `success`: that status starts the caller's
   `status` workflow (`monorepo-devin-rerun.yml`), which runs the failed jobs of the commit's `ci` run again 2 minutes
-  later. A run that is still in progress cannot be run again; its `devin` job then reads the new state itself.
+  later. A run that is still in progress cannot be run again: a `devin` job that has not started reads the new state
+  itself; for one that has started, the workflow waits for the run to end.
 - **No emergency exit.** At Devin's spend limit, or when Devin skips a review, the job stays red on every pull
   request until a human puts Devin right, or the caller sets `devin-review: false`.
 - **Merge queue:** the job does not run. A pull request enters the queue only with `ci-ok` green, and a new commit
